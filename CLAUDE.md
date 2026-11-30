@@ -257,7 +257,7 @@ When adding `og:image`, provide an absolute URL.
 
 ## Decision Log
 
-Each decision that is expensive to reverse, constrains future work, or would otherwise be argued again has its own numbered file in `docs/decisions/`. [`docs/decisions/README.md`](docs/decisions/README.md) says when to add one, how to number it, the format, and lists every decision.
+Each decision that is expensive to reverse, constrains future work, or would otherwise be argued again has its own numbered file in `docs/decisions/`. [`docs/decisions/README.md`](docs/decisions/README.md) says when to add one, how to number it, and the format.
 
 **When a decision of that kind is made, in conversation or in code, add it before moving on.** Decisions are never deleted. When one is replaced, mark it `Superseded by NNN`.
 

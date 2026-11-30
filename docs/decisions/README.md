@@ -16,8 +16,9 @@ Don't log routine implementation choices (file layout, naming, which atom a comp
 ## How
 
 1. Create `NNN-short-name.md` with the next free number, in the format below.
-2. Add a row to the table at the end of this file.
-3. If two pull requests pick the same number, the one merged second renames its file before merging.
+2. If two pull requests pick the same number, the one merged second renames its file before merging.
+
+This folder is the list of decisions, in number order. There is no separate index, so two pull requests that each add a decision don't conflict.
 
 Decisions are never deleted. When one is replaced, set its status to `Superseded by NNN` and link the new one.
 
@@ -41,19 +42,4 @@ Decisions are never deleted. When one is replaced, set its status to `Superseded
 **Tickets.** SW-…
 ```
 
-Consequences is optional: leave it out when a decision has no cost or rule worth naming.
-
-## All decisions
-
-| #                                             | Decision                                                                  | Date       | Status   |
-| --------------------------------------------- | ------------------------------------------------------------------------- | ---------- | -------- |
-| [001](001-tanstack-markdown.md)               | Render markdown with `@tanstack/markdown`, accepting its alpha status     | 2026-09-25 | Accepted |
-| [002](002-vitest.md)                          | Vitest as the project's test runner                                       | 2026-09-25 | Accepted |
-| [003](003-tanstack-markdown-1-0-pin.md)       | Pin `@tanstack/markdown` and `@tanstack/highlight` at 1.0.0               | 2026-10-07 | Accepted |
-| [004](004-posts-in-static-server-function.md) | Parse posts in a static server function, not directly in the loader       | 2026-10-07 | Accepted |
-| [005](005-blog-filter-in-browser.md)          | Filter and paginate the blog index in the browser, via search params      | 2026-10-07 | Accepted |
-| [006](006-build-without-node-env.md)          | Production builds must run with `NODE_ENV` unset or `production`          | 2026-10-09 | Accepted |
-| [007](007-drafts-on-develop.md)               | Show drafts on the develop deploy, and keep it out of search              | 2026-10-10 | Accepted |
-| [008](008-dependabot-to-develop.md)           | Dependabot updates go to `develop` and merge by themselves once CI passes | 2026-10-24 | Accepted |
-| [009](009-post-share-cards.md)                | Draw a share card for every post at build time with satori and resvg      | 2026-10-28 | Accepted |
-| [010](010-vite-site-url.md)                   | Each deploy sets its own site address with `VITE_SITE_URL`                | 2026-11-21 | Accepted |
+Fill in every field. When one has nothing to say, write `Not applicable.` and a short reason, so the next reader knows it was considered.
