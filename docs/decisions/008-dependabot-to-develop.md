@@ -1,6 +1,6 @@
 # 008 · Dependabot updates go to `develop` and merge by themselves once CI passes
 
-**Status.** Accepted
+**Status.** Superseded by [011](011-dependabot-merge-queue.md)
 
 **Date.** 2026-10-24
 
