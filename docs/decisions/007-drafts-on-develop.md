@@ -1,6 +1,6 @@
 # 007 · Show drafts on the develop deploy, and keep it out of search
 
-**Status.** Accepted
+**Status.** Superseded by [013](013-drafts-on-develop-behind-access.md)
 
 **Date.** 2026-10-10
 
