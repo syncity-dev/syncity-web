@@ -43,6 +43,9 @@ export default defineConfig(({ mode }) => ({
         })),
         // The crawler only follows `<a>` links, so the feed has to be listed to be prerendered.
         { path: '/rss.xml', sitemap: { exclude: true } },
+        // The prerender step fails on a page that answers 404, so the not-found page is a
+        // route of its own, saved as the `404.html` the host serves for unknown URLs.
+        { path: '/404', prerender: { outputPath: '/404.html' }, sitemap: { exclude: true } },
       ],
       prerender: {
         enabled: true,
