@@ -1,0 +1,21 @@
+// The site is static, so the Worker has no script and only serves the prerendered build.
+// See docs/decisions/012-deploy-with-github-actions-and-wrangler.md
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "syncity-web",
+  "compatibility_date": "2026-12-09",
+  "assets": {
+    "directory": "./dist/client",
+    // Unknown URLs get our `404.html` with status 404 instead of an empty response.
+    "not_found_handling": "404-page",
+  },
+  // Each site is reached only at its own domain, not at a public workers.dev address.
+  "workers_dev": false,
+  "preview_urls": false,
+  "env": {
+    // Deployed on every push to `develop`, behind Cloudflare Access (decision 013).
+    "develop": {
+      "routes": [{ "pattern": "develop.syncity.dev", "custom_domain": true }],
+    },
+  },
+}
