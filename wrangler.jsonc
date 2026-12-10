@@ -8,10 +8,16 @@
     "directory": "./dist/client",
     // Unknown URLs get our `404.html` with status 404 instead of an empty response.
     "not_found_handling": "404-page",
+    // Pages answer at `/blog`, the address in canonical links and the sitemap, and `/blog/`
+    // redirects there.
+    "html_handling": "drop-trailing-slash",
   },
   // Each site is reached only at its own domain, not at a public workers.dev address.
   "workers_dev": false,
   "preview_urls": false,
+  // Production, deployed on every push to `main`. `www` redirects here through a Cloudflare
+  // Redirect Rule, so it isn't listed (decision 014).
+  "routes": [{ "pattern": "syncity.dev", "custom_domain": true }],
   "env": {
     // Deployed on every push to `develop`, behind Cloudflare Access (decision 013).
     "develop": {
