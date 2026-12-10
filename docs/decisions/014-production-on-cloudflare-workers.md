@@ -1,0 +1,17 @@
+# 014 · Move production from GitHub Pages to Cloudflare Workers
+
+**Status.** Accepted
+
+**Date.** 2026-12-10
+
+**Decision.** Production (syncity.dev) runs on the Cloudflare Worker `syncity-web`, deployed the way [012](012-deploy-with-github-actions-and-wrangler.md) describes. One workflow, `deploy.yml`, deploys `main` to production and `develop` to develop. It picks the Wrangler environment, `VITE_SHOW_DRAFTS` and `VITE_SITE_URL` by branch, and refuses to run for any other branch. Production is the top level of `wrangler.jsonc`, and develop stays under `env.develop`. Pages answer at the address without a trailing slash (`html_handling: "drop-trailing-slash"`), because that is the address in canonical links and the sitemap. `www.syncity.dev` redirects to `syncity.dev` with a Cloudflare Redirect Rule (301, path and query kept), on a proxied placeholder record (`AAAA 100::`), and "Always Use HTTPS" is on. Cloudflare's AI crawler and bot settings stay at Allow, with Managed robots.txt and Bot Fight Mode off. The move ships in the same release as everything merged to `develop` since 2026-09-07.
+
+**Why.** GitHub Pages can't set response headers (decision [015](015-security-and-cache-headers.md)), and it can't redirect or run anything on the server. Develop already runs on Workers (SW-44), so production on the same setup means one deploy workflow and one platform to know. The site wants to be found and has an `llms.txt` for AI tools, so blocking crawlers would work against it, and Cloudflare's managed `robots.txt` would replace ours. Releasing and moving together was chosen to get both done in one cutover.
+
+**Alternatives rejected.** Releasing `develop` to `main` first, on GitHub Pages, as its own step: it would show whether a problem comes from the new content or the new host, but it means two cutovers. To still tell them apart, scores are compared against the release build served locally by `wrangler dev`. Putting production in its own `env.production`: a plain `wrangler deploy` would then create an unused Worker instead of deploying production, but it adds a Worker name nobody needs, and deploying needs the Cloudflare token anyway. Serving `www` from the Worker as a second custom domain: if the Redirect Rule were ever removed, `www` would serve a full copy of the site. A Worker script that redirects by host name: it adds code to a Worker that 012 keeps script-free. Workers' default trailing-slash handling: every canonical and sitemap URL would answer with a redirect.
+
+**Consequences.** The `www` redirect, Always Use HTTPS and the bot settings live in the Cloudflare dashboard, not in the repo. The syncity-assistant infrastructure doc (`resources/infrastructure/syncity-dev-domain.md`) records them, and anyone changing them updates it. `/blog/` and `/blog/<slug>/` now redirect to the address without a slash, with a 307. The first production deploy needs the apex `A` record removed first, so the site is down for the length of that deploy run. GitHub Pages keeps serving its last deploy for a day after the cutover, for resolvers that still have the old address, and is then turned off in the repository settings. Production deploys use the same API token as develop, so when it expires on 2027-12-09 both stop.
+
+**Revisit if.** A page needs to be drawn on request (012 has the same trigger), or the team wants AI training crawlers blocked.
+
+**Tickets.** SW-43
