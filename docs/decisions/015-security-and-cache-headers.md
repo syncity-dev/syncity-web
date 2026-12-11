@@ -14,7 +14,7 @@
 
 **Alternatives rejected.** A CSP without `'unsafe-inline'`, using hashes or nonces: hashes would have to be worked out per page at build time, and nonces need a server on every request. A report-only CSP: it only logs to the browser console, so nobody would see it, and it might never be enforced. No CSP until a later ticket: the remaining policy is still worth having. Caching images for a day: a replaced logo or photo could look stale for up to a day, for a small gain.
 
-**Consequences.** Any new outside service (analytics, a font host, an embedded video, a new form provider) is blocked until its domain is added to the CSP. Check it on develop first, where the same headers apply. Turnstile's domains come from Cloudflare's Turnstile docs, and Formspree's from `@formspree/core`. If Formspree payments (Stripe) are ever used, Stripe's domains are needed too. The CSP doesn't protect against an injected inline script.
+**Consequences.** Any new outside service (analytics, a font host, an embedded video, a new form provider) is blocked until its domain is added to the CSP. Check it on develop first, where the same headers apply. Turnstile's domains come from Cloudflare's Turnstile docs, and Formspree's from `@formspree/core`. If Formspree payments (Stripe) are ever used, Stripe's domains are needed too. The CSP doesn't protect against an injected inline script. Zod runs `jitless` (`src/router.tsx`), since the CSP blocks its `Function('')` check.
 
 **Revisit if.** TanStack Start supports a CSP nonce or hash for its inline scripts in a static build, or the site gets a server on every request (012).
 
