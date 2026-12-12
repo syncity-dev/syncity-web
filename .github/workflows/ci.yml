@@ -1,0 +1,166 @@
+name: CI
+
+on:
+  pull_request:
+    branches: ["develop", "main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      # Installs the version pinned in package.json's packageManager field.
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      # The build generates src/routeTree.gen.ts, which the type check and lint need.
+      - name: Build
+        run: pnpm build
+      - name: Type check
+        run: pnpm exec tsc --noEmit
+      - name: Lint
+        run: pnpm lint
+      - name: Test
+        run: pnpm test
+
+  auto-merge:
+    name: Auto-merge Dependabot
+    needs: ci
+    # The actor check keeps a PR a person has pushed to from being merged by the bot,
+    # or from spending the rebase token.
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    # The three reads are for `gh pr list --json statusCheckRollup` in the queue
+    # action, which also asks for each check's workflow run.
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      statuses: read
+      actions: read
+    concurrency:
+      group: dependabot-auto-merge
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Only on the first run, so a rebase doesn't post the same comment again.
+      - name: Flag major updates for manual review
+        if: >-
+          github.event.action == 'opened' &&
+          steps.metadata.outputs.update-type == 'version-update:semver-major'
+        run: |
+          gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label "needs manual review"
+          gh pr comment "$PR_NUMBER" --repo "$REPO" \
+            --body "⚠️ This PR contains a **major version update** and requires manual review before merging."
+
+      - name: Require the branch to be up to date with the base
+        id: freshness
+        run: |
+          set -euo pipefail
+          behind_by=$(gh api "repos/$REPO/compare/$BASE_BRANCH...$HEAD_SHA" --jq '.behind_by')
+          echo "PR #$PR_NUMBER is $behind_by commit(s) behind $BASE_BRANCH."
+
+          if [ "$behind_by" -gt 0 ]; then
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Squash merge
+        id: merge
+        if: >-
+          steps.freshness.outputs.stale == 'false' &&
+          steps.metadata.outputs.update-type != 'version-update:semver-major'
+        run: |
+          set -euo pipefail
+          gh pr merge "$PR_NUMBER" \
+            --repo "$REPO" \
+            --squash \
+            --delete-branch \
+            --match-head-commit "$HEAD_SHA"
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+
+      # The queue is an action shared with `hand-off`, so it has to be on disk. Both
+      # jobs take it from the base branch, so code from the PR never runs with the
+      # rebase token.
+      - name: Check out the queue action
+        id: queue
+        if: >-
+          (steps.freshness.outputs.stale == 'true' &&
+          steps.metadata.outputs.update-type != 'version-update:semver-major') ||
+          steps.merge.outputs.merged == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Nudge the head of the queue
+        if: steps.queue.outcome == 'success'
+        uses: ./.github/actions/dependabot-rebase-queue
+        with:
+          mode: ${{ steps.freshness.outputs.stale == 'true' && 'stale' || 'merged' }}
+          rebase-token: ${{ secrets.DEPENDABOT_REBASE_TOKEN }}
+
+  # When the head of the queue fails CI, nothing merges, so nothing would nudge the
+  # next PR. This job passes the nudge on instead. It never merges, which is why it
+  # is a job of its own. `!cancelled()` keeps a run someone cancels from handing off.
+  hand-off:
+    name: Dependabot hand-off
+    needs: ci
+    if: >-
+      ${{ !cancelled() &&
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      needs.ci.result == 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Nudge the head of the queue
+        uses: ./.github/actions/dependabot-rebase-queue
+        with:
+          mode: red
+          rebase-token: ${{ secrets.DEPENDABOT_REBASE_TOKEN }}

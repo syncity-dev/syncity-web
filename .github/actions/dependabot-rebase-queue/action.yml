@@ -1,0 +1,150 @@
+name: "Dependabot rebase queue"
+description: "Asks Dependabot to rebase the head of the queue of open minor/patch PRs"
+
+# The queue is every open Dependabot PR against the base that is not a major and not
+# red, oldest first. Its head is the first one behind the base. Only the head is
+# nudged: each rebase reruns CI, so nudging every stale PR rebuilt each one once per
+# merge (ES-142, ported in SW-47). Reads PR_NUMBER, HEAD_SHA, REPO and BASE_BRANCH from the job's env.
+
+inputs:
+  mode:
+    description: "`merged` (this PR just merged), `stale` (this PR is behind) or `red` (this PR's CI failed)"
+    required: true
+  rebase-token:
+    description: "A token from a user with push access; Dependabot refuses github-actions[bot]"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Pick the head of the queue
+      id: target
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+
+        # A PR that just merged can still be listed as open for a few seconds, so
+        # only a stale PR counts itself.
+        self_filter=".number != $PR_NUMBER"
+        if [ "$MODE" = "stale" ]; then
+          self_filter="true"
+        fi
+
+        # Majors and failing PRs need a human; queueing either would stall the chain.
+        # Majors are read from the title because fetch-metadata only describes the
+        # current PR. Every group in dependabot.yml is minor/patch only, so a major
+        # always arrives as its own PR with "from X to Y" in the title. Only the `ci`
+        # check counts: a failed `Auto-merge Dependabot` job (an expired token, say)
+        # says nothing about the PR and would leave it out of the queue for good.
+        candidates=$(gh pr list --repo "$REPO" \
+          --state open \
+          --author "app/dependabot" \
+          --base "$BASE_BRANCH" \
+          --json number,title,createdAt,headRefOid,statusCheckRollup \
+          --jq "
+            def major:
+              ([.title | capture(\"from v?(?<from>[0-9]+)[^ ]* to v?(?<to>[0-9]+)\")] | first) as \$v
+              | \$v != null and \$v.from != \$v.to;
+            def ci:
+              .__typename == \"CheckRun\" and .workflowName == \"CI\"
+              and .name == \"ci\";
+            def failing:
+              any(.statusCheckRollup[]?; ci and (.conclusion == \"FAILURE\"
+                or .conclusion == \"TIMED_OUT\" or .conclusion == \"STARTUP_FAILURE\"));
+            def running:
+              any(.statusCheckRollup[]?; ci and .status != \"COMPLETED\");
+            map(select($self_filter and (major | not) and (failing | not)))
+            | sort_by(.createdAt) | .[] | \"\(.number) \(.headRefOid) \(running)\"")
+
+        # One level with the base whose CI is still running merges next, and its run
+        # nudges the queue, so nudging anything now would only cost a second rebase.
+        # One whose CI has finished is skipped instead: its merge job may have been
+        # cancelled by the concurrency group, and waiting on it would stall the queue.
+        head="" head_sha="" waiting=""
+        while read -r number sha running; do
+          [ -n "$number" ] || continue
+          behind_by=$(gh api "repos/$REPO/compare/$BASE_BRANCH...$sha" --jq '.behind_by')
+          if [ "$behind_by" -gt 0 ]; then
+            echo "Head of the queue: #$number ($behind_by behind)"
+            head=$number head_sha=$sha
+            break
+          fi
+          if [ "$running" = "true" ]; then
+            waiting=$number
+            break
+          fi
+          echo "#$number is up to date and its CI has finished; skipping it."
+        done <<< "$candidates"
+
+        if [ -n "$waiting" ]; then
+          echo "#$waiting is up to date and its CI is running; nothing is nudged until it merges."
+          exit 0
+        fi
+
+        # A stale PR that is not the head waits for the merge ahead of it to nudge it.
+        # The head still nudges itself, so a chain whose merging run was cancelled
+        # restarts. An empty queue means the listing missed this PR, so it does too.
+        if [ "$MODE" = "stale" ]; then
+          if [ -n "$head" ] && [ "$head" != "$PR_NUMBER" ]; then
+            echo "#$head is ahead of #$PR_NUMBER in the queue; #$PR_NUMBER is nudged once that one merges."
+            exit 0
+          fi
+          head=$PR_NUMBER head_sha=$HEAD_SHA
+        fi
+
+        if [ -z "$head" ]; then
+          echo "No auto-mergeable Dependabot PRs left in the queue."
+          exit 0
+        fi
+        echo "number=$head" >> "$GITHUB_OUTPUT"
+        echo "sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+    # Dependabot only accepts commands from users with push access, so this comment
+    # is posted as the owner of the rebase token. It refuses comments from
+    # github-actions[bot], which is who GITHUB_TOKEN posts as.
+    - name: Ask Dependabot to rebase
+      if: steps.target.outputs.number != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.rebase-token }}
+        TARGET: ${{ steps.target.outputs.number }}
+        TARGET_SHA: ${{ steps.target.outputs.sha }}
+      run: |
+        set -euo pipefail
+
+        if [ -z "$GH_TOKEN" ]; then
+          echo "::error::DEPENDABOT_REBASE_TOKEN is not set. Add it as a Dependabot secret (not an Actions secret): a fine-grained token from a user with push access, with Pull requests: read and write."
+          exit 1
+        fi
+
+        marker="<!-- rebase-nudge:$TARGET_SHA -->"
+        comments=$(gh api "repos/$REPO/issues/$TARGET/comments" --paginate --jq '.[].body')
+        if grep -qF "$marker" <<< "$comments"; then
+          echo "Already asked Dependabot to rebase #$TARGET at $TARGET_SHA; waiting."
+          exit 0
+        fi
+
+        body=$(printf '%s\n\n%s\n\n%s\n' \
+          "@dependabot rebase" \
+          "This branch is behind \`$BASE_BRANCH\`. Merging it would text-merge a stale \`pnpm-lock.yaml\`, which can silently produce duplicated mapping keys and break \`pnpm install --frozen-lockfile\` on \`$BASE_BRANCH\`. Rebasing first; this PR will merge once CI is green." \
+          "$marker")
+
+        comment_id=$(jq -n --arg body "$body" '{body: $body}' \
+          | gh api "repos/$REPO/issues/$TARGET/comments" --input - --jq '.id')
+        echo "Asked Dependabot to rebase #$TARGET."
+
+        # A successful rebase is a silent force-push, but a refusal is a reply
+        # within seconds. Wait briefly so a refusal fails this job instead of
+        # stalling the queue unnoticed. The replies are captured before grep so
+        # an early grep exit can't kill gh with SIGPIPE and hide a real match.
+        for _ in 1 2 3 4 5 6; do
+          sleep 5
+          replies=$(gh api "repos/$REPO/issues/$TARGET/comments" --paginate \
+            --jq ".[] | select(.id > $comment_id and .user.login == \"dependabot[bot]\") | .body")
+          if grep -qF "only users with push access" <<< "$replies"; then
+            echo "::error::Dependabot refused the rebase request on #$TARGET. The owner of DEPENDABOT_REBASE_TOKEN needs push access to $REPO, or the token has expired."
+            exit 1
+          fi
+        done
